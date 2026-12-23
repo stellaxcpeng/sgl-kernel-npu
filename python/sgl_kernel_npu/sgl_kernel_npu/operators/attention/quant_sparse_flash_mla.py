@@ -28,18 +28,36 @@ def _bindings():
             "with python3 setup.py --arch-version 3510 and third-party operators enabled."
         ) from exc
 
-    for name in ("quant_sparse_flash_mla", "quant_sparse_flash_mla_metadata"):
+    # Older arch35 wheels carry other ops but no QSMLA. The released 9.2.0
+    # extension provides a complete pair with a fixed-size metadata ABI.
+    names = ("quant_sparse_flash_mla", "quant_sparse_flash_mla_metadata")
+    if version == "9.2.0" and all(not hasattr(ops, name) for name in names):
+        from cann_ops_transformer.ops.attention.quant_sparse_flash_mla.quant_sparse_flash_mla import (
+            QSMLA_METADATA_SIZE,
+            quant_sparse_flash_mla,
+            quant_sparse_flash_mla_metadata,
+        )
+
+        return (
+            quant_sparse_flash_mla,
+            quant_sparse_flash_mla_metadata,
+            QSMLA_METADATA_SIZE,
+        )
+
+    for name in names:
         if getattr(ops, name, None) is None:
             raise RuntimeError(
                 f"CANN {version}: missing {name} in bundled ops_transformer. "
                 "Rebuild and install the arch 3510 sgl-kernel-npu wheel with the HiF8 profile."
             )
-    return ops.quant_sparse_flash_mla, ops.quant_sparse_flash_mla_metadata
+    return ops.quant_sparse_flash_mla, ops.quant_sparse_flash_mla_metadata, None
 
 
 def get_quant_sparse_flash_mla_metadata_size(device=None):
-    """The bundled QSMLA and SMLA producers share the core-count ABI."""
-    _bindings()
+    """Size the plan for the selected producer, including the 9.2.0 SDK."""
+    _, _, fixed_size = _bindings()
+    if fixed_size is not None:
+        return fixed_size
     return get_sparse_flash_mla_metadata_size(device)
 
 
@@ -49,7 +67,7 @@ def get_quant_sparse_flash_mla_metadata_size(device=None):
     supported_generations={Generation.ARCH35},
 )
 def _metadata(**kwargs):
-    _, producer = _bindings()
+    _, producer, _ = _bindings()
     return producer(quant_mode=1, **kwargs)
 
 
@@ -59,7 +77,7 @@ def _metadata(**kwargs):
     supported_generations={Generation.ARCH35},
 )
 def _attention(q, **kwargs):
-    attention, _ = _bindings()
+    attention, _, _ = _bindings()
     return attention(q, quant_mode=1, **kwargs)
 
 

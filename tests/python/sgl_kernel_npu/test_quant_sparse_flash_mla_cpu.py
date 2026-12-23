@@ -102,6 +102,27 @@ def test_cann920_paired_dispatch(bindings, monkeypatch, cores, size):
     ops.quant_sparse_flash_mla.assert_called_once_with(q, quant_mode=1, metadata=plan)
 
 
+def test_cann920_system_pair_uses_its_own_metadata_size(bindings, monkeypatch):
+    wrapper, sizing, ops = bindings
+    del ops.quant_sparse_flash_mla, ops.quant_sparse_flash_mla_metadata
+    native = SimpleNamespace(**{name: Mock() for name in OPS}, QSMLA_METADATA_SIZE=1024)
+    monkeypatch.setitem(
+        sys.modules,
+        "cann_ops_transformer.ops.attention.quant_sparse_flash_mla.quant_sparse_flash_mla",
+        native,
+    )
+    monkeypatch.setattr(sizing, "_get_available_core_counts", lambda device: (64, 128))
+    assert wrapper.get_quant_sparse_flash_mla_metadata_size() == 1024
+    plan = wrapper.quant_sparse_flash_mla_metadata(batch_size=2)
+    native.quant_sparse_flash_mla_metadata.assert_called_once_with(
+        quant_mode=1, batch_size=2
+    )
+    wrapper.quant_sparse_flash_mla(42, metadata=plan)
+    native.quant_sparse_flash_mla.assert_called_once_with(
+        42, quant_mode=1, metadata=plan
+    )
+
+
 def test_cann920_incomplete_wheel(bindings):
     wrapper, _, ops = bindings
     del ops.quant_sparse_flash_mla_metadata
