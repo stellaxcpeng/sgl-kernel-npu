@@ -13,8 +13,27 @@ def _bindings():
     version = detect_cann_version()
     if not version.startswith(("9.2.", "9.3.")):
         raise RuntimeError(f"HiF8 sparse MLA requires CANN 9.2 or 9.3, got {version}")
-    from ..._third_party.sgl_ops_transformer import ops
+    # Use both entry points from the same pinned build. A system extension
+    # can have a different metadata allocation contract on the same SDK.
+    try:
+        from ..._third_party.sgl_ops_transformer import ops
+    except ModuleNotFoundError as exc:
+        if exc.name not in {
+            "sgl_kernel_npu._third_party",
+            "sgl_kernel_npu._third_party.sgl_ops_transformer",
+        }:
+            raise
+        raise RuntimeError(
+            f"CANN {version}: missing bundled ops_transformer. Rebuild sgl-kernel-npu "
+            "with python3 setup.py --arch-version 3510 and third-party operators enabled."
+        ) from exc
 
+    for name in ("quant_sparse_flash_mla", "quant_sparse_flash_mla_metadata"):
+        if getattr(ops, name, None) is None:
+            raise RuntimeError(
+                f"CANN {version}: missing {name} in bundled ops_transformer. "
+                "Rebuild and install the arch 3510 sgl-kernel-npu wheel with the HiF8 profile."
+            )
     return ops.quant_sparse_flash_mla, ops.quant_sparse_flash_mla_metadata
 
 
