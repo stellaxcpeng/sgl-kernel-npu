@@ -69,6 +69,11 @@ from .qsa_sort_count_groups import qsa_sort_count_groups
 from .qsa_sparse_attention import qsa_sparse_attention
 from .quant_flash_attn import quant_flash_attn
 from .quant_flash_attn_metadata import quant_flash_attn_metadata
+from .quant_sparse_flash_mla import (
+    get_quant_sparse_flash_mla_metadata_size,
+    quant_sparse_flash_mla,
+    quant_sparse_flash_mla_metadata,
+)
 from .rain_fusion_attention import rain_fusion_attention, rainfusionattention
 from .sparse_attn_sharedkv import sparse_attn_sharedkv
 from .sparse_block_estimate import sparse_block_estimate
@@ -108,6 +113,7 @@ __all__ = [
     "generic_block_sparse_attention",
     "generic_block_sparse_attention_metadata",
     "get_mixed_quant_sparse_flash_mla_metadata_size",
+    "get_quant_sparse_flash_mla_metadata_size",
     "get_sparse_flash_mla_metadata_size",
     "gqa_share_sparse_decode",
     "kv_quant_sparse_attn_sharedkv",
@@ -139,6 +145,8 @@ __all__ = [
     "sparse_attn_sharedkv",
     "sparse_block_estimate",
     "sparse_flash_attention",
+    "quant_sparse_flash_mla",
+    "quant_sparse_flash_mla_metadata",
     "sparse_flash_mla",
     "sparse_flash_mla_metadata",
 ]
