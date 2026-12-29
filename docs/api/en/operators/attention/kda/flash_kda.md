@@ -8,12 +8,14 @@ For packed TND, pass contiguous BF16 Q/K [T, Hq, 128] and V [T, Hv, 128], where 
 
 Returns BF16 output, optional FP32 final state [B, Hv, 128, 128], and optional BF16 chunk entry states. Disabled state outputs are None. For sequence i and zero-based chunk j, the TND state index is `cu_seqlens[i] // 64 + i + j`. Ignore unused slots.
 
+For sequential layers in one forward, create a `FlashKDAWorkspace()` and pass it as `workspace` to each call. The staged TND path reuses one set of temporary buffers on the same NPU stream for matching shapes and dtypes. A change replaces the cached buffers. Each call owns its outputs. Use separate workspaces for concurrent forwards.
+
 The CANN 9.2.0 and 9.3.0 build profiles stage FlashKDA only for ARCH35.
 
 Target environment is Ascend 950 with CANN 9.2.0 and `cannbot-dsl==0.8.5`. Version 0.8.0 lacks `from_tensor` and `cube_fill_l1_zero`.
 
 ```python
-from sgl_kernel_npu.operators.attention.kda import flash_kda
+from sgl_kernel_npu.operators.attention.kda import FlashKDAWorkspace, flash_kda
 
 def flash_kda(
     q,
@@ -39,6 +41,7 @@ def flash_kda(
     disable_recompute=False,
     lower_bound=None,
     layout="TND",
+    workspace=None,
     impl="auto",
 ):
     ...

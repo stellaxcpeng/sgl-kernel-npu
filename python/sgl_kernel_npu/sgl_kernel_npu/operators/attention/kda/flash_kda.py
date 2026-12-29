@@ -9,6 +9,13 @@ from ...utils.generation import Generation
 from ...utils.registry import get_impl_by_name, register_impl, register_operator
 
 
+class FlashKDAWorkspace:
+    """Private scratch for sequential calls in one forward, never for outputs."""
+
+    def __init__(self):
+        self._entry = None
+
+
 @lru_cache(maxsize=1)
 def _load_forward():
     return import_module(
@@ -109,6 +116,7 @@ def flash_kda(
     disable_recompute=False,
     lower_bound=None,
     layout="TND",
+    workspace=None,
     impl="auto",
 ):
     """Run inference-only FlashKDA with BF16 Q/K/V and head dimension 128.
@@ -116,6 +124,8 @@ def flash_kda(
     Pass the schedule returned by flash_kda_metadata. Returns the attention
     output, optional FP32 final state and optional BF16 chunk entry states.
     TND chunk states use the native padded FlashKDA indexing scheme.
+    Pass the same FlashKDAWorkspace across layers to reuse staged TND scratch.
+    Use a separate instance for each concurrent forward.
     """
     return get_impl_by_name("attention.kda.flash_kda", impl)(
         q,
@@ -129,6 +139,7 @@ def flash_kda(
         dt_bias=dt_bias,
         cu_seqlens=cu_seqlens,
         cu_seqlens_cpu=cu_seqlens_cpu,
+        workspace=workspace,
         seqused=seqused,
         scale=scale,
         output_final_state=output_final_state,

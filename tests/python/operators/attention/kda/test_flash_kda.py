@@ -68,6 +68,61 @@ def test_flash_kda_schedule(impl, tokens, chunks):
             assert read.call_count == 3
 
 
+def test_flash_kda_workspace():
+    from sgl_kernel_npu.operators.attention.kda import (
+        FlashKDAWorkspace,
+        flash_kda,
+        flash_kda_metadata,
+    )
+
+    require_test_impl(flash_kda, "auto")
+    tokens = 40960
+    with torch.inference_mode(False):
+        cu = torch.tensor([0, tokens], dtype=torch.int32, device="npu")
+        metadata = flash_kda_metadata(
+            cu, batch_size=1, nheads_qk=8, nheads_v=8, seqlens=tokens
+        )
+    with torch.inference_mode():
+        workspace = FlashKDAWorkspace()
+        q, k, v, g = torch.randn(4, tokens, 8, 128, device="npu", dtype=torch.bfloat16)
+        beta = torch.randn(tokens, 8, device="npu", dtype=torch.float32)
+        options = dict(
+            cu_seqlens=cu,
+            initial_state=torch.randn(
+                1, 8, 128, 128, device="npu", dtype=torch.float32
+            ),
+            A_log=torch.zeros(8, device="npu", dtype=torch.float32),
+            output_final_state=True,
+            return_intermediate_states=True,
+        )
+
+        def run(value, scratch=None):
+            return flash_kda(
+                q, k, value, g, beta, metadata, workspace=scratch, **options
+            )
+
+        other = -v
+        expected = [run(v), run(other)]
+        actual = [run(v, workspace)]
+        entry = workspace._entry
+        assert entry is not None
+        actual.append(run(other, workspace))
+        assert workspace._entry is entry
+        for got, ref in zip(actual, expected):
+            for x, y in zip(got[:2], ref[:2]):
+                torch.testing.assert_close(x, y, rtol=0, atol=0)
+            valid = tokens // 64
+            torch.testing.assert_close(got[2][:valid], ref[2][:valid], rtol=0, atol=0)
+
+        stream = torch.npu.Stream()
+        stream.wait_stream(torch.npu.current_stream())
+        with torch.npu.stream(stream):
+            second = run(v, workspace)
+        torch.npu.current_stream().wait_stream(stream)
+        assert workspace._entry is not entry
+        torch.testing.assert_close(second[0], expected[0][0], rtol=0, atol=0)
+
+
 def test_flash_kda_metadata_tensor_identity():
     from sgl_kernel_npu.operators.attention.kda import flash_kda_metadata
 

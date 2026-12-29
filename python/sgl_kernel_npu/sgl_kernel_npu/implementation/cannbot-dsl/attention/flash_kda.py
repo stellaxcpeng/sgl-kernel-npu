@@ -33,6 +33,7 @@ def flash_kda_inference(
     A_log=None,
     dt_bias=None,
     *extra,
+    workspace=None,
     **options,
 ):
     """Reuse an immutable TND schedule for eager inference only."""
@@ -73,10 +74,30 @@ def flash_kda_inference(
     _, template = schedule
     if template not in (dsl.TEMPLATE_STAGED, dsl.TEMPLATE_PERSISTENT):
         return ops.flash_kda(*inputs, **options)
-    return _launch(inputs, spec, template, core_num, options)
+    return _launch(inputs, spec, template, core_num, options, workspace)
 
 
-def _launch(inputs, spec, template, core_num, options):
+def _staged_scratch(cache, q, v_view, initial, shape, matrix_shape):
+    # The kernel consumes these buffers on the submitting stream. Keep one
+    # matching set alive across layers instead of freeing it behind events.
+    if cache is not None:
+        stream = torch.npu.current_stream(q.device)
+        key = (stream, q.device, q.dtype, v_view.shape, shape, matrix_shape)
+        entry = cache._entry
+        if entry is not None and entry[0] == key:
+            return entry[1]
+
+    buffers = (
+        q.new_empty(matrix_shape),
+        *(v_view.new_empty(v_view.shape) for _ in range(4)),
+        initial.new_empty(shape).transpose(0, 1).unsqueeze(0),
+    )
+    if cache is not None:
+        cache._entry = (key, buffers)
+    return buffers
+
+
+def _launch(inputs, spec, template, core_num, options, scratch):
     q, k, v, g, beta, metadata, initial, a_log, bias = inputs
     batch, _, heads, tokens, _ = spec
     dim = dsl.SUPPORTED_HEAD_DIM
@@ -114,19 +135,18 @@ def _launch(inputs, spec, template, core_num, options):
         if beta.dtype == torch.float32
         else initial.new_empty(v_view.shape[:-1]).unsqueeze(-1)
     )
-    matrix = q.new_empty(
-        (1, 1, 1, dsl.CHUNK_SIZE) if persistent else (1, heads, tokens, dsl.CHUNK_SIZE)
-    )
     capacity = staged._tnd_state_chunk_capacity(tokens, batch)
     shape = (capacity, heads, dim, dim)
     # Persistent keeps recurrent state on chip. Staged needs independent scratch
     # for each intermediate and FP32 state storage in physical chunk order.
     if persistent:
+        matrix = q.new_empty((1, 1, 1, dsl.CHUNK_SIZE))
         kg = u = w = v_new = v_view
         state = initial[:1].unsqueeze(2)
     else:
-        kg, u, w, v_new = (v.new_empty(v_view.shape) for _ in range(4))
-        state = initial.new_empty(shape).transpose(0, 1).unsqueeze(0)
+        matrix, kg, u, w, v_new, state = _staged_scratch(
+            scratch, q, v_view, initial, shape, (1, heads, tokens, dsl.CHUNK_SIZE)
+        )
     chunks = v.new_empty(shape) if want_chunks else None
     public_state = (
         chunks.transpose(0, 1).unsqueeze(0)
